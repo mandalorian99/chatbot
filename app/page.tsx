@@ -28,7 +28,10 @@ interface Chat {
 // CONSTANTS
 // ============================================================================
 
-const API_ENDPOINT = '/api/mcp/chat';
+const getApiEndpoint = (mode: Mode): string => {
+  return mode === 'agent' ? '/api/agents/mcp/chat' : '/api/agents/qa/chat';
+};
+
 const MAX_TITLE_LENGTH = 30;
 
 // ============================================================================
@@ -38,8 +41,8 @@ const MAX_TITLE_LENGTH = 30;
 const generateId = () => Date.now().toString();
 
 const truncateTitle = (text: string): string => {
-  return text.length > MAX_TITLE_LENGTH 
-    ? text.slice(0, MAX_TITLE_LENGTH) + '...' 
+  return text.length > MAX_TITLE_LENGTH
+    ? text.slice(0, MAX_TITLE_LENGTH) + '...'
     : text;
 };
 
@@ -56,12 +59,12 @@ const getBackendMode = (mode: Mode): string => {
 // ============================================================================
 
 // Sidebar Component
-function Sidebar({ 
-  chats, 
-  activeChatId, 
-  onCreateChat, 
-  onSelectChat, 
-  isOpen 
+function Sidebar({
+  chats,
+  activeChatId,
+  onCreateChat,
+  onSelectChat,
+  isOpen
 }: {
   chats: Chat[];
   activeChatId: string | null;
@@ -82,17 +85,16 @@ function Sidebar({
           New Chat
         </button>
       </div>
-      
+
       <div className="flex-1 overflow-y-auto px-2">
         {chats.map(chat => (
           <button
             key={chat.id}
             onClick={() => onSelectChat(chat.id)}
-            className={`w-full text-left px-3 py-2 rounded-lg text-sm truncate transition mb-1 ${
-              chat.id === activeChatId 
-                ? 'bg-gray-200 text-gray-800' 
-                : 'text-gray-600 hover:bg-gray-100'
-            }`}
+            className={`w-full text-left px-3 py-2 rounded-lg text-sm truncate transition mb-1 ${chat.id === activeChatId
+              ? 'bg-gray-200 text-gray-800'
+              : 'text-gray-600 hover:bg-gray-100'
+              }`}
           >
             {chat.title}
           </button>
@@ -106,7 +108,7 @@ function Sidebar({
 function MessageAvatar({ mode }: { mode: Mode }) {
   const isAgent = mode === 'agent';
   const bgColor = isAgent ? 'bg-orange-500' : 'bg-[#10a37f]';
-  
+
   return (
     <div className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${bgColor}`}>
       {isAgent ? (
@@ -147,7 +149,7 @@ function MessageItem({ message }: { message: Message }) {
   return (
     <div className={`flex gap-4 ${isUser ? 'justify-end' : ''}`}>
       {!isUser && <MessageAvatar mode={messageMode} />}
-      
+
       <div className={isUser ? 'bg-gray-100 rounded-2xl px-4 py-2 max-w-[70%]' : 'flex-1'}>
         {isUser ? (
           <p className="text-gray-800 whitespace-pre-wrap">{message.content}</p>
@@ -185,43 +187,39 @@ function ModeToggle({ mode, onModeChange }: { mode: Mode; onModeChange: (mode: M
       <button
         type="button"
         onClick={() => onModeChange('chatbot')}
-        className={`p-1.5 rounded-lg transition-all ${
-          mode === 'chatbot'
-            ? 'bg-[#10a37f] text-white shadow-sm'
-            : 'text-gray-400 hover:text-gray-600 hover:bg-gray-200'
-        }`}
+        className={`p-1.5 rounded-lg transition-all ${mode === 'chatbot'
+          ? 'bg-[#10a37f] text-white shadow-sm'
+          : 'text-gray-400 hover:text-gray-600 hover:bg-gray-200'
+          }`}
         title="Chatbot Mode"
       >
         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
           <path strokeLinecap="round" strokeLinejoin="round" d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09Z" />
         </svg>
       </button>
-      
+
       {/* Toggle Switch */}
       <button
         type="button"
         onClick={() => onModeChange(mode === 'chatbot' ? 'agent' : 'chatbot')}
-        className={`relative inline-flex h-6 w-10 items-center rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-gray-400 focus:ring-offset-1 ${
-          mode === 'agent' ? 'bg-orange-500' : 'bg-gray-300'
-        }`}
+        className={`relative inline-flex h-6 w-10 items-center rounded-full transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-gray-400 focus:ring-offset-1 ${mode === 'agent' ? 'bg-orange-500' : 'bg-gray-300'
+          }`}
         aria-label="Toggle between Chatbot and Agent mode"
       >
         <span
-          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-md transition-transform duration-200 ${
-            mode === 'agent' ? 'translate-x-5' : 'translate-x-1'
-          }`}
+          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-md transition-transform duration-200 ${mode === 'agent' ? 'translate-x-5' : 'translate-x-1'
+            }`}
         />
       </button>
-      
+
       {/* Agent Icon */}
       <button
         type="button"
         onClick={() => onModeChange('agent')}
-        className={`p-1.5 rounded-lg transition-all ${
-          mode === 'agent'
-            ? 'bg-orange-500 text-white shadow-sm'
-            : 'text-gray-400 hover:text-gray-600 hover:bg-gray-200'
-        }`}
+        className={`p-1.5 rounded-lg transition-all ${mode === 'agent'
+          ? 'bg-orange-500 text-white shadow-sm'
+          : 'text-gray-400 hover:text-gray-600 hover:bg-gray-200'
+          }`}
         title="Agent Mode"
       >
         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4">
@@ -264,9 +262,9 @@ function InputBar({
       <form onSubmit={onSubmit} className="max-w-3xl mx-auto">
         <div className="relative bg-gray-100 rounded-2xl border border-gray-200 flex items-end gap-2 px-3 py-2.5">
           <ModeToggle mode={mode} onModeChange={onModeChange} />
-          
+
           <div className="h-8 w-px bg-gray-300 flex-shrink-0" />
-          
+
           <textarea
             ref={textareaRef}
             value={input}
@@ -277,7 +275,7 @@ function InputBar({
             className="flex-1 bg-transparent py-2.5 text-gray-800 placeholder-gray-400 focus:outline-none resize-none overflow-hidden min-h-[44px] max-h-[200px] leading-6"
             style={{ height: 'auto' }}
           />
-          
+
           <button
             type="submit"
             disabled={isLoading || !input.trim()}
@@ -339,8 +337,8 @@ export default function ChatApp() {
   // Send message to API
   const sendMessage = async (messages: Message[], chatId: string | null): Promise<any> => {
     const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
-    const apiUrl = `${apiBaseUrl}${API_ENDPOINT}`;
-    
+    const apiUrl = `${apiBaseUrl}${getApiEndpoint(mode)}`;
+
     const requestBody: any = {
       messages,
       mode: getBackendMode(mode),
@@ -369,7 +367,7 @@ export default function ChatApp() {
   ) => {
     setChats(prev => prev.map(chat => {
       if (chat.id !== chatId) return chat;
-      
+
       const newTitle = updateTitle && chat.messages.length === 0
         ? truncateTitle(message.content)
         : chat.title;
