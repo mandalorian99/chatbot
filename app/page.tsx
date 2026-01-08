@@ -29,7 +29,7 @@ interface Chat {
 // ============================================================================
 
 const getApiEndpoint = (mode: Mode): string => {
-  return mode === 'agent' ? '/api/agents/mcp/chat' : '/api/agents/qa/chat';
+  return mode === 'agent' ? '/api/agents/admin_agent/chat' : '/api/agents/qa/chat';
 };
 
 const MAX_TITLE_LENGTH = 30;
@@ -303,16 +303,210 @@ export default function ChatApp() {
   const [isLoading, setIsLoading] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mode, setMode] = useState<Mode>('chatbot');
+
+  // Auth state
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [apiToken, setApiToken] = useState<string | null>(null);
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  // Load session from localStorage on mount
+  useEffect(() => {
+    const savedToken = localStorage.getItem('mgrap_api_token');
+    if (savedToken) {
+      setApiToken(savedToken);
+      setIsLoggedIn(true);
+      
+      // Check if user was on a new empty chat before refresh
+      const wasOnNewChat = localStorage.getItem('on_new_chat') === 'true';
+      if (wasOnNewChat) {
+        // User was on new chat, recreate it first
+        const newChatId = generateId();
+        const newChat: Chat = {
+          id: newChatId,
+          backendChatId: null,
+          title: 'New Chat',
+          messages: [],
+        };
+        setChats([newChat]);
+        setActiveChatId(newChatId);
+        // DON'T clear the flag yet - keep it so multiple refreshes work
+        // It will be cleared when user sends a message or switches chats
+        
+        // Then fetch existing chats from backend and merge them
+        fetchAndMergeChats(savedToken, newChatId);
+      } else {
+        fetchInitialChats(savedToken);
+      }
+    }
+  }, []);
+
+  const fetchInitialChats = async (token: string) => {
+    try {
+      const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || '';
+      const response = await fetch(`${apiBaseUrl}/api/chatbot/chats`, {
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+      const data = await response.json();
+      if (response.ok && data.chats) {
+        const formattedChats: Chat[] = data.chats.map((c: any) => ({
+          id: c.id.toString(),
+          backendChatId: c.id,
+          title: c.last_message_preview || 'New Chat',
+          messages: [] // Messages will be loaded on selection
+        }));
+        setChats(formattedChats);
+        if (formattedChats.length > 0) {
+          setActiveChatId(formattedChats[0].id);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to fetch chats:', err);
+    }
+  };
+
+  // Fetch chats and merge with existing new chat
+  const fetchAndMergeChats = async (token: string, newChatId: string) => {
+    try {
+      const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || '';
+      const response = await fetch(`${apiBaseUrl}/api/chatbot/chats`, {
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+      const data = await response.json();
+      if (response.ok && data.chats) {
+        const formattedChats: Chat[] = data.chats.map((c: any) => ({
+          id: c.id.toString(),
+          backendChatId: c.id,
+          title: c.last_message_preview || 'New Chat',
+          messages: [] // Messages will be loaded on selection
+        }));
+        
+        // Merge: Keep the new empty chat at the top, then add backend chats
+        setChats(prev => {
+          const newChat = prev.find(c => c.id === newChatId);
+          return newChat ? [newChat, ...formattedChats] : formattedChats;
+        });
+      }
+    } catch (err) {
+      console.error('Failed to fetch chats:', err);
+    }
+  };
+
+  // Handle Login
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError('');
+    setIsLoggingIn(true);
+
+    try {
+      const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || '';
+      const loginUrl = `${apiBaseUrl}/api/business_staffs/session`;
+
+      const response = await fetch(loginUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+
+      const data = await response.json();
+
+      if (response.ok && data.session?.id) {
+        const token = data.session.id;
+        setApiToken(token);
+        localStorage.setItem('mgrap_api_token', token);
+        setIsLoggedIn(true);
+        // Clear sensitive info
+        setPassword('');
+        fetchInitialChats(token);
+      } else {
+        setLoginError(data.message || 'Invalid email or password');
+      }
+    } catch (err) {
+      setLoginError('An error occurred during login. Please try again.');
+      console.error('Login error:', err);
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  // Handle Logout
+  const handleLogout = () => {
+    localStorage.removeItem('mgrap_api_token');
+    localStorage.removeItem('on_new_chat');
+    setApiToken(null);
+    setIsLoggedIn(false);
+    setChats([]);
+    setActiveChatId(null);
+  };
 
   // Derived state
   const activeChat = chats.find(c => c.id === activeChatId);
-  const messages = activeChat?.messages || [];
+  const messages = (activeChat?.messages || []).filter(m => m.role === 'user' || m.role === 'assistant');
 
   // Auto-scroll to bottom when messages change
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
+
+  // Load chat history when activeChatId changes
+  useEffect(() => {
+    if (activeChatId && apiToken) {
+      const chat = chats.find(c => c.id === activeChatId);
+      if (chat && chat.backendChatId && chat.messages.length === 0) {
+        fetchChatHistory(activeChatId, chat.backendChatId);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeChatId, apiToken]); // Only trigger on chat switch, not on every message
+
+  const fetchChatHistory = async (localId: string, backendId: number) => {
+    try {
+      const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || '';
+      const response = await fetch(`${apiBaseUrl}/api/chatbot/chats/${backendId}`, {
+        headers: {
+          'Authorization': `Bearer ${apiToken}`
+        }
+      });
+      const data = await response.json();
+      if (response.ok && data.messages) {
+        const formattedMessages: Message[] = data.messages
+          .filter((m: any) => {
+            // Filter: Only user/assistant messages with non-empty content
+            const isValidRole = m.role === 'user' || m.role === 'assistant';
+            const hasContent = m.content && m.content.trim().length > 0;
+            return isValidRole && hasContent;
+          })
+          .map((m: any) => ({
+            id: m.id.toString(),
+            role: m.role,
+            content: m.content,
+            mode: 'chatbot' // History is currently stored for chatbot mode
+          }));
+
+        // Deduplicate messages by ID (in case backend returns duplicates)
+        const uniqueMessages = formattedMessages.filter((msg, index, self) =>
+          index === self.findIndex((m) => m.id === msg.id)
+        );
+
+        setChats(prev => prev.map(c => {
+          if (c.id === localId) {
+            return { ...c, messages: uniqueMessages };
+          }
+          return c;
+        }));
+      }
+    } catch (err) {
+      console.error('Failed to fetch chat history:', err);
+    }
+  };
 
   // Create new chat
   const createNewChat = () => {
@@ -324,6 +518,8 @@ export default function ChatApp() {
     };
     setChats(prev => [newChat, ...prev]);
     setActiveChatId(newChat.id);
+    // Mark that user is on a new empty chat
+    localStorage.setItem('on_new_chat', 'true');
   };
 
   // Handle keyboard shortcuts
@@ -344,15 +540,18 @@ export default function ChatApp() {
       mode: getBackendMode(mode),
     };
 
-    // Only include chat ID in chatbot mode (agents don't use history)
+    // Include chat ID to maintain conversation history across all modes
     const currentChat = chats.find(c => c.id === chatId);
-    if (currentChat?.backendChatId && mode === 'chatbot') {
+    if (currentChat?.backendChatId) {
       requestBody.chatbot_chats_id = currentChat.backendChatId;
     }
 
     const response = await fetch(apiUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${apiToken || ''}`
+      },
       body: JSON.stringify(requestBody),
     });
 
@@ -388,8 +587,8 @@ export default function ChatApp() {
       return {
         ...chat,
         messages: [...chat.messages, assistantMessage],
-        // Only store chat ID in chatbot mode (agents are stateless)
-        backendChatId: mode === 'chatbot' ? (backendChatId || chat.backendChatId) : null,
+        // Store chat ID to maintain conversation continuity
+        backendChatId: backendChatId || chat.backendChatId,
       };
     }));
   };
@@ -398,6 +597,9 @@ export default function ChatApp() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim() || isLoading) return;
+
+    // User is sending a message, so they're no longer on an empty new chat
+    localStorage.removeItem('on_new_chat');
 
     // Get or create chat
     let chatId = activeChatId;
@@ -421,15 +623,16 @@ export default function ChatApp() {
       mode,
     };
 
+    // Get current messages BEFORE updating UI to avoid stale state
+    const currentChat = chats.find(c => c.id === chatId);
+    const currentMessages = [...(currentChat?.messages || []), userMessage];
+    
     // Update UI immediately
     updateChatWithMessage(chatId, userMessage, true);
     setInput('');
     setIsLoading(true);
 
     try {
-      // Get current messages including the new user message
-      const currentChat = chats.find(c => c.id === chatId);
-      const currentMessages = [...(currentChat?.messages || []), userMessage];
 
       // Send to API
       const data = await sendMessage(currentMessages, chatId);
@@ -452,30 +655,100 @@ export default function ChatApp() {
     }
   };
 
+  if (!isLoggedIn) {
+    return (
+      <div className="h-screen flex items-center justify-center bg-gray-50 p-4">
+        <div className="max-w-md w-full bg-white rounded-2xl shadow-sm border border-gray-200 p-8">
+          <div className="text-center mb-8">
+            <div className="w-12 h-12 bg-[#10a37f] rounded-xl flex items-center justify-center mx-auto mb-4">
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-8 h-8 text-white">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09Z" />
+              </svg>
+            </div>
+            <h2 className="text-2xl font-bold text-gray-900">Welcome back</h2>
+            <p className="text-gray-500 mt-2">Log in to your business staff account</p>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#10a37f] focus:border-transparent transition text-black"
+                placeholder="you@company.com"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Password</label>
+              <input
+                type="password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#10a37f] focus:border-transparent transition text-black"
+                placeholder="••••••••"
+              />
+            </div>
+
+            {loginError && (
+              <div className="text-red-500 text-sm mt-2">
+                {loginError}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={isLoggingIn}
+              className="w-full py-3 bg-gray-900 hover:bg-gray-800 text-white rounded-lg font-medium transition disabled:bg-gray-400 mt-6"
+            >
+              {isLoggingIn ? 'Logging in...' : 'Log in'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="h-screen flex bg-white">
       <Sidebar
         chats={chats}
         activeChatId={activeChatId}
         onCreateChat={createNewChat}
-        onSelectChat={setActiveChatId}
+        onSelectChat={(id) => {
+          setActiveChatId(id);
+          // User selected an existing chat, clear the new chat flag
+          localStorage.removeItem('on_new_chat');
+        }}
         isOpen={sidebarOpen}
       />
 
       <div className="flex-1 flex flex-col">
         {/* Header */}
-        <header className="flex items-center gap-3 px-4 py-3 border-b border-gray-200">
+        <header className="flex items-center justify-between px-4 py-3 border-b border-gray-200">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setSidebarOpen(!sidebarOpen)}
+              className="p-2 hover:bg-gray-100 rounded-lg transition"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5 text-gray-600">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
+              </svg>
+            </button>
+            <h1 className="text-gray-800 font-medium">
+              {activeChat?.title || (mode === 'chatbot' ? 'Chatbot AI' : 'Agent AI')}
+            </h1>
+          </div>
+
           <button
-            onClick={() => setSidebarOpen(!sidebarOpen)}
-            className="p-2 hover:bg-gray-100 rounded-lg transition"
+            onClick={handleLogout}
+            className="text-sm text-gray-500 hover:text-red-600 transition"
           >
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5 text-gray-600">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
-            </svg>
+            Logout
           </button>
-          <h1 className="text-gray-800 font-medium">
-            {activeChat?.title || (mode === 'chatbot' ? 'Chatbot AI' : 'Agent AI')}
-          </h1>
         </header>
 
         {/* Messages */}
@@ -489,8 +762,8 @@ export default function ChatApp() {
             </div>
           ) : (
             <div className="max-w-3xl mx-auto py-6 px-4 space-y-6">
-              {messages.map(message => (
-                <MessageItem key={message.id} message={message} />
+              {messages.map((message, index) => (
+                <MessageItem key={`${message.id}-${index}`} message={message} />
               ))}
               {isLoading && <LoadingIndicator mode={mode} />}
               <div ref={messagesEndRef} />
