@@ -230,6 +230,35 @@ function ModeToggle({ mode, onModeChange }: { mode: Mode; onModeChange: (mode: M
   );
 }
 
+// Model Selector Component
+function ModelSelector({
+  models,
+  selectedId,
+  onModelChange
+}: {
+  models: any[];
+  selectedId: number | null;
+  onModelChange: (id: number) => void;
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Model</span>
+      <select
+        value={selectedId || ''}
+        onChange={(e) => onModelChange(Number(e.target.value))}
+        className="text-xs bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-[#10a37f]/20 focus:border-[#10a37f] text-gray-700 transition-all cursor-pointer hover:bg-gray-100 min-w-[100px]"
+      >
+        <option value="" disabled>Select Model</option>
+        {models.map(model => (
+          <option key={model.id} value={model.id}>
+            {model.name}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 // Input Bar Component
 function InputBar({
   input,
@@ -261,9 +290,11 @@ function InputBar({
     <div className="p-4">
       <form onSubmit={onSubmit} className="max-w-3xl mx-auto">
         <div className="relative bg-gray-100 rounded-2xl border border-gray-200 flex items-end gap-2 px-3 py-2.5">
-          <ModeToggle mode={mode} onModeChange={onModeChange} />
+          <div className="flex flex-col gap-2 pb-1">
+            <ModeToggle mode={mode} onModeChange={onModeChange} />
+          </div>
 
-          <div className="h-8 w-px bg-gray-300 flex-shrink-0" />
+          <div className="h-full w-px bg-gray-300 flex-shrink-0 self-stretch my-1" />
 
           <textarea
             ref={textareaRef}
@@ -311,6 +342,8 @@ export default function ChatApp() {
   const [loginError, setLoginError] = useState('');
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [apiToken, setApiToken] = useState<string | null>(null);
+  const [availableModels, setAvailableModels] = useState<any[]>([]);
+  const [selectedModelId, setSelectedModelId] = useState<number | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -320,6 +353,7 @@ export default function ChatApp() {
     if (savedToken) {
       setApiToken(savedToken);
       setIsLoggedIn(true);
+      fetchModels(savedToken);
       
       // Check if user was on a new empty chat before refresh
       const wasOnNewChat = localStorage.getItem('on_new_chat') === 'true';
@@ -397,6 +431,26 @@ export default function ChatApp() {
       }
     } catch (err) {
       console.error('Failed to fetch chats:', err);
+    }
+  };
+
+  const fetchModels = async (token: string) => {
+    try {
+      const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || '';
+      const response = await fetch(`${apiBaseUrl}/api/chatbot/models`, {
+        headers: {
+          'Authorization': `Bearer ${token}`
+        }
+      });
+      const data = await response.json();
+      if (response.ok && data.models) {
+        setAvailableModels(data.models);
+        // Find default model if exists
+        const defaultModel = data.models.find((m: any) => m.model_id === 'gpt-4o-mini');
+        if (defaultModel) setSelectedModelId(defaultModel.id);
+      }
+    } catch (err) {
+      console.error('Failed to fetch models:', err);
     }
   };
 
@@ -539,6 +593,10 @@ export default function ChatApp() {
       messages,
       mode: getBackendMode(mode),
     };
+
+    if (selectedModelId) {
+      requestBody.chatbot_models_id = selectedModelId;
+    }
 
     // Include chat ID to maintain conversation history across all modes
     const currentChat = chats.find(c => c.id === chatId);
@@ -728,27 +786,38 @@ export default function ChatApp() {
 
       <div className="flex-1 flex flex-col">
         {/* Header */}
-        <header className="flex items-center justify-between px-4 py-3 border-b border-gray-200">
-          <div className="flex items-center gap-3">
+        <header className="flex items-center justify-between px-6 py-4 bg-white border-b border-gray-100">
+          <div className="flex items-center gap-4">
             <button
               onClick={() => setSidebarOpen(!sidebarOpen)}
-              className="p-2 hover:bg-gray-100 rounded-lg transition"
+              className="p-2.5 hover:bg-gray-50 rounded-xl transition-all text-gray-400 hover:text-gray-600"
             >
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5 text-gray-600">
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
               </svg>
             </button>
-            <h1 className="text-gray-800 font-medium">
-              {activeChat?.title || (mode === 'chatbot' ? 'Chatbot AI' : 'Agent AI')}
-            </h1>
+            <div className="flex flex-col">
+              <h1 className="text-gray-900 font-semibold tracking-tight">
+                {activeChat?.title || (mode === 'chatbot' ? 'Chatbot AI' : 'Agent AI')}
+              </h1>
+              <span className="text-[11px] text-gray-400 font-medium uppercase tracking-widest">{mode} mode</span>
+            </div>
           </div>
 
-          <button
-            onClick={handleLogout}
-            className="text-sm text-gray-500 hover:text-red-600 transition"
-          >
-            Logout
-          </button>
+          <div className="flex items-center gap-6">
+            <ModelSelector 
+              models={availableModels} 
+              selectedId={selectedModelId} 
+              onModelChange={setSelectedModelId} 
+            />
+            <div className="h-4 w-px bg-gray-200" />
+            <button
+              onClick={handleLogout}
+              className="text-sm font-medium text-gray-400 hover:text-red-500 transition-colors uppercase tracking-wider"
+            >
+              Logout
+            </button>
+          </div>
         </header>
 
         {/* Messages */}
