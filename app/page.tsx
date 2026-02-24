@@ -10,11 +10,23 @@ import remarkGfm from 'remark-gfm';
 
 type Mode = 'chatbot' | 'agent';
 
+interface Attachment {
+  id: string;
+  orig_filename: string;
+  file_type: string;
+  file_size: number;
+  key: string;
+  timestamped_key: string;
+  progress: number;
+  status: 'uploading' | 'completed' | 'error';
+}
+
 interface Message {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   mode?: Mode;
+  attachments?: Attachment[];
 }
 
 interface Chat {
@@ -28,8 +40,9 @@ interface Chat {
 // CONSTANTS
 // ============================================================================
 
-const getApiEndpoint = (mode: Mode): string => {
-  return mode === 'agent' ? '/api/agents/admin_agent/chat' : '/api/agents/qa/chat';
+const getApiEndpoint = (_mode: Mode): string => {
+  // Backend exposes a single endpoint for creating/processing messages.
+  return '/api/chatbot/messages';
 };
 
 const MAX_TITLE_LENGTH = 30;
@@ -47,11 +60,33 @@ const truncateTitle = (text: string): string => {
 };
 
 const getResponseContent = (data: any): string | null => {
-  return data.content || data.message || data.answer || null;
+  // Backend may return the assistant content in different shapes.
+  // Prefer explicit top-level fields, then fallback to messages array.
+  if (!data) return null;
+  if (typeof data.content === 'string' && data.content.trim().length > 0) return data.content;
+  if (typeof data.message === 'string' && data.message.trim().length > 0) return data.message;
+  if (typeof data.answer === 'string' && data.answer.trim().length > 0) return data.answer;
+
+  // If backend returns an array of messages (standard), find the last assistant message with content.
+  if (Array.isArray(data.messages) && data.messages.length > 0) {
+    // prefer last assistant message
+    for (let i = data.messages.length - 1; i >= 0; i--) {
+      const m = data.messages[i];
+      if (m && (m.role === 'assistant' || m.role === 'tool') && m.content && m.content.trim().length > 0) {
+        return m.content;
+      }
+    }
+    // fallback to last message content
+    const last = data.messages[data.messages.length - 1];
+    if (last && last.content) return last.content;
+  }
+
+  return null;
 };
 
 const getBackendMode = (mode: Mode): string => {
-  return mode === 'agent' ? 'admin' : mode;
+  // Backend expects "qa" or "admin_agent"
+  return mode === 'agent' ? 'admin_agent' : 'qa';
 };
 
 // ============================================================================
@@ -141,6 +176,50 @@ const markdownComponents = {
   tbody: ({ ...props }: any) => <tbody {...props} />,
 };
 
+// File Preview Component
+function FilePreview({ 
+  attachment, 
+  onRemove 
+}: { 
+  attachment: Attachment; 
+  onRemove: (id: string) => void;
+}) {
+  return (
+    <div className="relative flex items-center gap-2 p-2 bg-white border border-gray-200 rounded-lg shadow-sm group">
+      <div className="w-8 h-8 flex items-center justify-center bg-gray-100 rounded flex-shrink-0">
+        {attachment.file_type.includes('image') ? (
+           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5 text-gray-500">
+             <path strokeLinecap="round" strokeLinejoin="round" d="m2.25 15.75 5.159-5.159a2.25 2.25 0 0 1 3.182 0l5.159 5.159m-1.5-1.5 1.409-1.409a2.25 2.25 0 0 1 3.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 0 0 1.5-1.5V6a1.5 1.5 0 0 0-1.5-1.5H3.75A1.5 1.5 0 0 0 2.25 6v12a1.5 1.5 0 0 0 1.5 1.5Zm10.5-11.25h.008v.008h-.008V8.25Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z" />
+           </svg>
+        ) : (
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-5 h-5 text-gray-500">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" />
+          </svg>
+        )}
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="text-[10px] font-medium text-gray-700 truncate">{attachment.orig_filename}</p>
+        <p className="text-[8px] text-gray-400">{(attachment.file_size / 1024).toFixed(1)} KB</p>
+      </div>
+      <button 
+        type="button"
+        onClick={() => onRemove(attachment.id)}
+        className="p-1 hover:bg-gray-100 rounded-full text-gray-400 hover:text-red-500 transition-colors"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3 h-3">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12" />
+        </svg>
+      </button>
+      {attachment.status === 'uploading' && (
+        <div 
+          className="absolute bottom-0 left-0 h-0.5 bg-[#10a37f] transition-all duration-300 rounded-full" 
+          style={{ width: `${attachment.progress}%` }} 
+        />
+      )}
+    </div>
+  );
+}
+
 // Message Item Component
 function MessageItem({ message }: { message: Message }) {
   const messageMode = (message.mode || 'chatbot') as Mode;
@@ -151,6 +230,20 @@ function MessageItem({ message }: { message: Message }) {
       {!isUser && <MessageAvatar mode={messageMode} />}
 
       <div className={isUser ? 'bg-gray-100 rounded-2xl px-4 py-2 max-w-[70%]' : 'flex-1'}>
+        {/* Render Attachments if any */}
+        {message.attachments && message.attachments.length > 0 && (
+          <div className="flex flex-wrap gap-2 mb-2">
+            {message.attachments.map(att => (
+              <div key={att.id} className="flex items-center gap-2 p-1.5 bg-white/50 border border-gray-200 rounded-lg text-[10px] text-gray-600">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="w-3 h-3">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M18.375 12.739-7.693 7.693a4.5 4.5 0 0 1-6.364-6.364l10.94-10.94A3 3 0 1 1 19.5 7.372L8.552 18.32a1.5 1.5 0 0 1-2.121-2.121l10.94-10.94" />
+                </svg>
+                {att.orig_filename}
+              </div>
+            ))}
+          </div>
+        )}
+
         {isUser ? (
           <p className="text-gray-800 whitespace-pre-wrap">{message.content}</p>
         ) : (
@@ -264,20 +357,27 @@ function InputBar({
   input,
   mode,
   isLoading,
+  attachments,
   onInputChange,
   onKeyDown,
   onSubmit,
   onModeChange,
+  onFileSelect,
+  onRemoveAttachment,
 }: {
   input: string;
   mode: Mode;
   isLoading: boolean;
+  attachments: Attachment[];
   onInputChange: (value: string) => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
   onSubmit: (e: React.FormEvent) => void;
   onModeChange: (mode: Mode) => void;
+  onFileSelect: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  onRemoveAttachment: (id: string) => void;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (textareaRef.current) {
@@ -289,12 +389,44 @@ function InputBar({
   return (
     <div className="p-4">
       <form onSubmit={onSubmit} className="max-w-3xl mx-auto">
+
+        {/* Attachments List */}
+        {attachments.length > 0 && (
+          <div className="flex flex-wrap gap-2 mb-2 px-3">
+            {attachments.map(att => (
+              <FilePreview key={att.id} attachment={att} onRemove={onRemoveAttachment} />
+            ))}
+          </div>
+        )}
+
         <div className="relative bg-gray-100 rounded-2xl border border-gray-200 flex items-end gap-2 px-3 py-2.5">
           <div className="flex flex-col gap-2 pb-1">
             <ModeToggle mode={mode} onModeChange={onModeChange} />
           </div>
 
           <div className="h-full w-px bg-gray-300 flex-shrink-0 self-stretch my-1" />
+
+          {/* Hidden File Input */}
+          <input
+            type="file"
+            ref={fileInputRef}
+            onChange={onFileSelect}
+            className="hidden"
+            multiple
+            accept=".pdf,.csv,.xlsx,.xls,image/*"
+          />
+
+          {/* Upload Button */}
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="p-2 text-gray-500 hover:text-gray-700 hover:bg-gray-200 rounded-lg transition-all flex-shrink-0 mb-0.5"
+            title="Upload File"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5">
+              <path strokeLinecap="round" strokeLinejoin="round" d="m18.375 12.739-7.693 7.693a4.5 4.5 0 0 1-6.364-6.364l10.94-10.94A3 3 0 1 1 19.5 7.372L8.552 18.32a1.5 1.5 0 0 1-2.121-2.121l10.94-10.94" />
+            </svg>
+          </button>
 
           <textarea
             ref={textareaRef}
@@ -309,7 +441,7 @@ function InputBar({
 
           <button
             type="submit"
-            disabled={isLoading || !input.trim()}
+            disabled={isLoading || (!input.trim() && attachments.length === 0)}
             className="p-2 bg-gray-800 hover:bg-gray-700 disabled:bg-gray-300 disabled:cursor-not-allowed rounded-lg transition flex-shrink-0 mb-0.5"
           >
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-4 h-4 text-white">
@@ -344,8 +476,91 @@ export default function ChatApp() {
   const [apiToken, setApiToken] = useState<string | null>(null);
   const [availableModels, setAvailableModels] = useState<any[]>([]);
   const [selectedModelId, setSelectedModelId] = useState<number | null>(null);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const updateAttachment = (id: string, updates: Partial<Attachment>) => {
+    setAttachments(prev => prev.map(a => (a.id === id ? { ...a, ...updates } : a)));
+  };
+
+  const removeAttachment = (id: string) => {
+    setAttachments(prev => prev.filter(a => a.id !== id));
+  };
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || !apiToken) return;
+
+    Array.from(files).forEach((file) => {
+      const attachmentId = generateId() + Math.random().toString(36).substr(2, 9);
+      const newAttachment: Attachment = {
+        id: attachmentId,
+        orig_filename: file.name,
+        file_type: file.type,
+        file_size: file.size,
+        key: 'chatbot_file',
+        timestamped_key: '',
+        progress: 0,
+        status: 'uploading'
+      };
+
+      setAttachments(prev => [...prev, newAttachment]);
+      uploadFile(file, attachmentId);
+    });
+
+    e.target.value = '';
+  };
+
+  const uploadFile = async (file: File, attachmentId: string) => {
+    try {
+      const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || '';
+      const key = 'chatbot_file';
+      const response = await fetch(`${apiBaseUrl}/api/assets/presigned_url?key=${key}&assetable_id=1`, {
+        headers: {
+          'Authorization': `Bearer ${apiToken}`
+        }
+      });
+
+      if (!response.ok) throw new Error('Failed to get presigned URL');
+      const { url } = await response.json();
+
+      const urlPath = new URL(url).pathname;
+      const pathParts = urlPath.split('/');
+      const timestampedKey = pathParts[pathParts.length - 1];
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('PUT', url, true);
+      xhr.setRequestHeader('Content-Type', file.type);
+
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) {
+          const progress = Math.round((e.loaded / e.total) * 100);
+          updateAttachment(attachmentId, { progress });
+        }
+      };
+
+      xhr.onload = () => {
+        if (xhr.status === 200 || xhr.status === 204) {
+          updateAttachment(attachmentId, { 
+            status: 'completed', 
+            progress: 100,
+            key: key,
+            timestamped_key: timestampedKey
+          });
+        } else {
+          updateAttachment(attachmentId, { status: 'error' });
+        }
+      };
+
+      xhr.onerror = () => updateAttachment(attachmentId, { status: 'error' });
+      xhr.send(file);
+
+    } catch (error) {
+      console.error('Upload error:', error);
+      updateAttachment(attachmentId, { status: 'error' });
+    }
+  };
 
   // Load session from localStorage on mount
   useEffect(() => {
@@ -442,15 +657,28 @@ export default function ChatApp() {
           'Authorization': `Bearer ${token}`
         }
       });
+
+      // Backend may not expose this endpoint yet; handle 404 gracefully.
+      if (response.status === 404) {
+        setAvailableModels([]);
+        setSelectedModelId(null);
+        return;
+      }
+
       const data = await response.json();
       if (response.ok && data.models) {
         setAvailableModels(data.models);
-        // Find default model if exists
+        // Find default model if exists (note: backend expects numeric DB id)
         const defaultModel = data.models.find((m: any) => m.model_id === 'gpt-4o-mini');
         if (defaultModel) setSelectedModelId(defaultModel.id);
+      } else {
+        setAvailableModels([]);
+        setSelectedModelId(null);
       }
     } catch (err) {
       console.error('Failed to fetch models:', err);
+      setAvailableModels([]);
+      setSelectedModelId(null);
     }
   };
 
@@ -585,7 +813,7 @@ export default function ChatApp() {
   };
 
   // Send message to API
-  const sendMessage = async (messages: Message[], chatId: string | null): Promise<any> => {
+  const sendMessage = async (messages: Message[], chatId: string | null, currentAttachments: Attachment[]): Promise<any> => {
     const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
     const apiUrl = `${apiBaseUrl}${getApiEndpoint(mode)}`;
 
@@ -599,6 +827,15 @@ export default function ChatApp() {
     }
 
     // Include chat ID to maintain conversation history across all modes
+    if (currentAttachments.length > 0) {
+      requestBody.attachments = currentAttachments.map(a => ({
+        orig_filename: a.orig_filename,
+        file_type: a.file_type,
+        file_size: a.file_size,
+        key: a.key,
+        timestamped_key: a.timestamped_key
+      }));
+    }
     const currentChat = chats.find(c => c.id === chatId);
     if (currentChat?.backendChatId) {
       requestBody.chatbot_chats_id = currentChat.backendChatId;
@@ -679,21 +916,26 @@ export default function ChatApp() {
       role: 'user',
       content: input,
       mode,
+      attachments: [...attachments],
     };
 
     // Get current messages BEFORE updating UI to avoid stale state
     const currentChat = chats.find(c => c.id === chatId);
     const currentMessages = [...(currentChat?.messages || []), userMessage];
     
+    // Store current attachments for the API call
+    const attachmentsToSubmit = [...attachments];
+
     // Update UI immediately
     updateChatWithMessage(chatId, userMessage, true);
     setInput('');
+    setAttachments([]); // Clear attachments after sending
     setIsLoading(true);
 
     try {
 
       // Send to API
-      const data = await sendMessage(currentMessages, chatId);
+      const data = await sendMessage(currentMessages, chatId, attachmentsToSubmit);
       const content = getResponseContent(data);
 
       if (content) {
@@ -845,10 +1087,13 @@ export default function ChatApp() {
           input={input}
           mode={mode}
           isLoading={isLoading}
+          attachments={attachments}
           onInputChange={setInput}
           onKeyDown={handleKeyDown}
           onSubmit={handleSubmit}
           onModeChange={setMode}
+          onFileSelect={handleFileSelect}
+          onRemoveAttachment={removeAttachment}
         />
       </div>
     </div>
